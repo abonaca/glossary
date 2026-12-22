@@ -96,37 +96,40 @@ def _rotate(snap, alpha_q):
     xv[:, 0], xv[:, 1], xv[:, 3], xv[:, 4] = x, y, vx, vy
 
 
-def _sample_library(n, traj, weights, pot, ic, inttime, timer, diag=None, maxretry=5):
+def _sample_library(n, traj, weights, pot, ic, inttime, timer, diag=None):
     """
-    agama.sampleOrbitLibrary with V21's re-integration of under-sampled orbits. The first retry is V21's (each short
-    orbit re-integrated with the number of points it needs + 1). If orbits are still short, every retry records them
-    (index, points needed, points their trajectory has) in diag (an .npz path) and re-integrates them with 10% + 2
-    more points than needed, up to maxretry times.
+    agama.sampleOrbitLibrary with V21's re-integration of under-sampled orbits (each short orbit re-integrated with
+    the number of points it needs + 1).
+    Orbits whose integration time (100 Tcirc(E)) is not finite get weight 0 first: Tcirc is NaN when E is so close
+    to 0 that the circular radius lies beyond the potential's grid, and such an orbit is integrated for zero time,
+    returning 2 points however many are requested, so it can never be sampled (it made the 2x build fail twice:
+    one halo orbit at E = -30 (km/s)^2, 4e-6 of the halo weight). Their indices and weights, and any orbits still
+    short after the re-integration, are recorded in diag (an .npz path).
     """
-    status, result = agama.sampleOrbitLibrary(n, traj, weights)
-    if status:
-        return result
-    indices, trajsizes = result
-    print('    reintegrating %i orbits; max # of sampling points is %i' % (len(indices), max(trajsizes)))
-    traj[indices] = agama.orbit(potential=pot, ic=ic[indices], time=inttime[indices], trajsize=trajsizes + 1)
-    status, result = agama.sampleOrbitLibrary(n, traj[:, 1], weights)
     record = {}
-    for k in range(1, maxretry + 1):
-        if status:
-            return result
+    bad = np.where(~np.isfinite(inttime))[0]
+    if len(bad):
+        record.update(zeroed_index=bad, zeroed_weight=weights[bad].copy(), total_weight=weights.sum())
+        print('    %i orbits with non-finite integration time get weight 0 (%.2g of the total weight)'
+              % (len(bad), weights[bad].sum() / weights.sum()))
+        weights = weights.copy()
+        weights[bad] = 0
+    status, result = agama.sampleOrbitLibrary(n, traj, weights)
+    if not status:
         indices, trajsizes = result
-        have = np.array([len(traj[i, 1]) for i in indices])
-        record.update({'retry%d_index' % k: indices, 'retry%d_needed' % k: trajsizes, 'retry%d_have' % k: have})
-        if diag:
-            np.savez(diag, **record)
-        print('    retry %d: %i orbits still short (needed %i..%i points, have %i..%i); reintegrating with margin'
-              % (k, len(indices), min(trajsizes), max(trajsizes), min(have), max(have)), flush=True)
-        size = (np.asarray(trajsizes) * 1.1).astype(int) + 2
-        traj[indices] = agama.orbit(potential=pot, ic=ic[indices], time=inttime[indices], trajsize=size)
+        print('    reintegrating %i orbits; max # of sampling points is %i' % (len(indices), max(trajsizes)))
+        traj[indices] = agama.orbit(potential=pot, ic=ic[indices], time=inttime[indices], trajsize=trajsizes + 1)
         status, result = agama.sampleOrbitLibrary(n, traj[:, 1], weights)
+    if not status:
+        indices, trajsizes = result
+        record.update(short_index=indices, short_needed=trajsizes,
+                      short_have=np.array([len(traj[i, 1]) for i in indices]))
+    if diag and record:
+        np.savez(diag, **record)
     if status:
         return result
-    raise RuntimeError('failed to produce the N-body model after %d retries%s' % (maxretry, ', see ' + diag if diag else ''))
+    raise RuntimeError('failed to produce the N-body model: %i orbits still short%s'
+                       % (len(record['short_index']), ', see ' + diag if diag else ''))
 
 
 def _library(ckpt, name, ic, run):
