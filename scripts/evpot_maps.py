@@ -69,7 +69,9 @@ def plot(config, k, L, fname=None, vmin=1e-4, vmax=1e-1):
     sl = [s for s in maps(config, k) if s['L'] == L]
     cols = (('amag', '|a| [(km/s)/Myr]'), ('raw', 'raw error |M-R|/|R|'), ('rnoise', 'reference noise'),
             ('mnoise', 'model noise'), ('smooth', 'model vs smooth field'))
-    fig, axs = plt.subplots(len(sl), len(cols), figsize=(4 * len(cols), 3.6 * len(sl)), constrained_layout=True)
+    # square panels, each with a colorbar of the panel's height drawn in an inset axis; spacing set explicitly
+    fig, axs = plt.subplots(len(sl), len(cols), figsize=(4.3 * len(cols), 3.5 * len(sl)))
+    fig.subplots_adjust(left=0.05, right=0.95, bottom=0.08, top=0.98, wspace=0.62, hspace=0.3)
     lab = 'xyz'
     for row, s in zip(axs, sl):
         ext = (-L, L, -L, L)
@@ -85,7 +87,7 @@ def plot(config, k, L, fname=None, vmin=1e-4, vmax=1e-1):
             else:
                 im = ax.imshow(np.clip(s[key], vmin, None), origin='lower', extent=ext, norm=LogNorm(vmin, vmax),
                                cmap='magma')
-            fig.colorbar(im, ax=ax, shrink=0.8, label=clab)
+            fig.colorbar(im, cax=ax.inset_axes([1.04, 0., 0.06, 1.]), label=clab)
             ax.plot(0, 0, 'c+', ms=8)
             if s['plane'] in ('xy', 'xz'):
                 ax.plot(SUN[i], SUN[j], 'c*', ms=8)
@@ -95,7 +97,8 @@ def plot(config, k, L, fname=None, vmin=1e-4, vmax=1e-1):
                     ax.plot(p[i], p[j], 'o', mfc='none', mec='c', ms=9)
                     ax.text(p[i], p[j], ' ' + b.upper() if b == 'lmc' else ' Sgr', color='c', fontsize=8)
             ax.set_xlabel('%s [kpc]' % lab[i])
-            ax.set_ylabel('%s [kpc]' % lab[j])
+            if key == 'amag':
+                ax.set_ylabel('%s [kpc]' % lab[j])
     axs[0, 0].text(0.03, 0.95, 't = %.2f Gyr' % (t * 0.9778), transform=axs[0, 0].transAxes, color='w', va='top')
     fname = fname or os.path.join(ROOT, 'plots', 'evpot_%s_maps_k%03d_%gkpc.png' % (config, k, L))
     plt.savefig(fname, dpi=200)
