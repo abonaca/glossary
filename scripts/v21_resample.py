@@ -9,12 +9,14 @@ afterwards:
 A sample is stored per component in its model frame (origin at the model centre, at rest), with a JSON of counts,
 seeds and options:  ICS/<tag>/mw.nemo, lmc.nemo, sgr.nemo, sample.json
 place(tag, theta, name) stacks MW (at rest at the origin), LMC and Sgr (shifted by theta's 12 centre values) into
-ICS/<tag>/<name>.nemo at t=-3, with <name>.json giving the component ranges (as R2.json) and the star counts.
+ICS/<tag>/<name>.nemo at t=-3, with <name>.json giving the component ranges (as R2.json) and the star counts;
+place(..., com=run_com(20, 7)) instead shifts each galaxy so that its centre of mass equals round 20 run 7's.
 
     import v21_resample as vr
     vr.build_sample('x2_s3', scale=2, seeds=(3, 3, 44))      # run B galaxies (obshpc job, resample_build.sbatch)
     vr.build_sample('x1_s2', scale=1, seeds=(2, 2, 43))      # run C galaxies
     vr.place('x2_s3', vt.theta_v21(), 'v21')                # placed as R2, for the softening test
+    vr.place('x2_s3', vt.run_theta(20, 7), 'r20run07_com', com=vr.run_com(20, 7))   # run 7's centres of mass
 """
 import json
 import os
@@ -71,15 +73,35 @@ def build_sample(tag, scale=1, seeds=(1, 1, 42), sgr_lam=SGR_RSCALE, prograde=Tr
     return info
 
 
-def place(tag, theta, name, ics=ICS):
-    """Initial snapshot ics/tag/name.nemo (t=-3): MW at rest at the origin, LMC and Sgr model origins moved to
-    theta = (LMC x, y, z, vx, vy, vz, Sgr x, y, z, vx, vy, vz)."""
+def com_state(f, comps):
+    """Mass-weighted centre of mass (x, y, z, vx, vy, vz) of every component (comps: name -> [first, last)) of
+    snapshot f."""
+    xv, m = agama.readSnapshot(f)
+    return {c: np.average(xv[a:b].astype(float), axis=0, weights=m[a:b]) for c, (a, b) in comps.items()}
+
+
+def run_com(k, i):
+    """Centres of mass of the MW, LMC and Sgr in round k run i's initial snapshot (R2's particle order)."""
+    import v21_tune as vt
+    return com_state(os.path.join(vt.run_dir(k, i), 'ics.nemo'), json.load(open(vt.BASE_ICS + '.json'))['components'])
+
+
+def place(tag, theta, name, ics=ICS, com=None):
+    """Initial snapshot ics/tag/name.nemo (t=-3).
+    com=None: MW at rest at the origin, LMC and Sgr model origins moved to theta = (LMC x, y, z, vx, vy, vz,
+    Sgr x, y, z, vx, vy, vz) (R2's convention, used by the tuning runs).
+    com = dict mw, lmc, sgr -> 6-vector: every component shifted so that its mass-weighted centre of mass is
+    com[c], e.g. run_com(20, 7) to start with exactly round 20 run 7's bulk positions and velocities; theta is then
+    only recorded (the centre trackers' first guess)."""
     d = os.path.join(ics, tag)
     info = json.load(open(os.path.join(d, 'sample.json')))
     parts, ranges, i = [], {}, 0
     for j, c in enumerate(('mw', 'lmc', 'sgr')):
         xv, m = agama.readSnapshot(os.path.join(d, c + '.nemo'))
-        if c != 'mw':
+        xv = xv.astype(float)
+        if com is not None:
+            xv = xv + (np.asarray(com[c]) - np.average(xv, axis=0, weights=m))
+        elif c != 'mw':
             xv = xv + np.asarray(theta)[6 * (j - 1):6 * j]
         parts.append((xv, m))
         ranges[c] = [i, i + len(m)]
@@ -90,8 +112,15 @@ def place(tag, theta, name, ics=ICS):
         os.remove(f)
     vi._nemo('s2s %s %s time=%g' % (tmp, f, T_START))
     os.remove(tmp)
-    json.dump(dict(time=T_START, components=ranges, sample=tag, theta=list(map(float, theta)),
-                   nmw_stars=info['nmw_stars'], nsgr_stars=info['nsgr_stars'], sgr_lam=info['sgr_lam'],
-                   prograde=info['prograde']), open(os.path.join(d, name + '.json'), 'w'), indent=1)
+    out = dict(time=T_START, components=ranges, sample=tag, theta=list(map(float, theta)),
+               nmw_stars=info['nmw_stars'], nsgr_stars=info['nsgr_stars'], sgr_lam=info['sgr_lam'],
+               prograde=info['prograde'], placement='origin' if com is None else 'com')
+    if com is not None:
+        got = com_state(f, ranges)
+        out.update(com={c: list(map(float, com[c])) for c in com},
+                   com_error={c: list(map(float, got[c] - com[c])) for c in com})
+        print('centre of mass - target (kpc, km/s): ' + '; '.join('%s %s' % (c, np.array2string(got[c] - com[c],
+              precision=5)) for c in com), flush=True)
+    json.dump(out, open(os.path.join(d, name + '.json'), 'w'), indent=1)
     print('%s: %d particles' % (f, i), flush=True)
     return f

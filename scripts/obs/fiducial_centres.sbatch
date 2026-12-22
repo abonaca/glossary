@@ -1,6 +1,7 @@
 #!/bin/bash
 # Centres of the fiducial test runs A-D (scripts/tune_analysis/fiducial_tests.py) -> <run dir>/centres.npz.
-# Submit:  sbatch --array=0-3 ~/projects/glossary/scripts/obs/fiducial_centres.sbatch    (0..3 = A, B, C, D)
+# Submit:  sbatch --array=0-N ~/projects/glossary/scripts/obs/fiducial_centres.sbatch NAME0 ... NAMEN
+#          (names of fiducial_tests.RUNS, e.g. --array=0-3 ... A B0 C0 D)
 #
 #SBATCH --job-name=fiducial-centres
 #SBATCH --partition=obs
@@ -12,7 +13,7 @@
 #SBATCH --output=%x-%A_%a.log
 
 set -euo pipefail
-NAMES=(A B C D)
+NAMES=("$@")
 NAME=${NAMES[${SLURM_ARRAY_TASK_ID:?submit as an array job}]}
 echo "[$(date +%H:%M:%S)] node $(hostname), run $NAME"
 set +u; source "$HOME/projects/python/nemo/nemo_start.sh"; set -u
