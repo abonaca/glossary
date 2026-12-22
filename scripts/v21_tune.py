@@ -270,17 +270,20 @@ def median_centre(xv, guess, radius=5., niter=20):
     return c, np.median(xv[sel, 3:6], axis=0), int(sel.sum())
 
 
-def track_centres(evol, comps, theta, r_member_lmc=10., r_member_sgr=5.):
+def track_centres(evol, comps, theta, r_member_lmc=10., r_member_sgr=5., nmw_stars=None, nsgr_stars=None):
     """
     Centres of the Milky Way (stars), LMC and Sgr in every snapshot of a run. The Milky Way search
     starts at its previous centre; the LMC and Sgr searches start at the current median position of
     the particles that were within r_member of their previous centre (snapshots keep particle order).
     The first snapshot starts from theta. Returns dict of arrays (time, 6) plus Sgr bound-star counts.
+    nmw_stars, nsgr_stars: MW and Sgr star particles at the start of their blocks (default V21's 1x counts, as in R2;
+    resampled runs give theirs from ics.json).
     """
     times = rn.snapshot_times(evol)
     out = dict(times=times, mw=[], lmc=[], sgr=[], sgr_n=[])
     mw_g, lmc_mem, sgr_mem = np.zeros(3), None, None
-    nst = vi.MW_COUNTS['nbody_stars']
+    nst = nmw_stars or vi.MW_COUNTS['nbody_stars']
+    nsg = nsgr_stars or NSGR_STARS
     for t in times:
         xv, m = rn.read_snapshot(evol, t)
         a = comps['mw'][0]
@@ -294,7 +297,7 @@ def track_centres(evol, comps, theta, r_member_lmc=10., r_member_sgr=5.):
         lmc_mem = np.sum((x[:, :3] - c)**2, axis=1) < r_member_lmc**2
         out['lmc'].append(np.hstack((c, v)))
         a = comps['sgr'][0]
-        x = xv[a:a + NSGR_STARS]
+        x = xv[a:a + nsg]
         g = theta[6:9] if sgr_mem is None else np.median(x[sgr_mem, :3], axis=0)
         c, v, n = median_centre(x, g, radius=r_member_sgr)
         sgr_mem = np.sum((x[:, :3] - c)**2, axis=1) < r_member_sgr**2

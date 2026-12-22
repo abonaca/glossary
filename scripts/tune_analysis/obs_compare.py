@@ -25,7 +25,13 @@ SIGMA = dict(sgr=(np.nan, np.nan, 1.3, 0.05, 0.05, 2.), lmc=(np.nan, np.nan, 0.5
 
 def offsets(k, i):
     """Observable offsets (run - target) of round k run i for 'lmc' and 'sgr'; RA offset times cos(Dec)."""
-    m = np.array(json.load(open(os.path.join(st.T, 'round%02d' % k, 'round.json')))['misses'][i])
+    return miss_offsets(json.load(open(os.path.join(st.T, 'round%02d' % k, 'round.json')))['misses'][i])
+
+
+def miss_offsets(m):
+    """Observable offsets (run - target) for 'lmc' and 'sgr' of a 12-vector of misses (endpoint - TARGET, kpc and
+    km/s); RA offset times cos(Dec)."""
+    m = np.asarray(m)
     out = {}
     for body, sl in (('lmc', slice(0, 6)), ('sgr', slice(6, 12))):
         t = vt.TARGET[sl]

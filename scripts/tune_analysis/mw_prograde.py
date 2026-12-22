@@ -53,8 +53,20 @@ def centres(k=9, i=2, d=None):
     """Centres (v21_tune.track_centres) of the reversed-disc run on the tuning runs' snapshot grid (every 1/8 time
     unit, 25 snapshots), so the procedure, and the membership tracking, are the same as for round k run i. The
     grid snapshots are cut out of the dense evol.nemo (three s2s passes) into a temporary evol_grid.nemo."""
-    import json, numpy as np, v21_tune as vt, v21_ics as vi, r0_noise as rn
+    import json, numpy as np, v21_tune as vt
     d = d or os.path.join(ADOPTED, 'r%02drun%02d_prograde' % (k, i))
+    f = grid_file(d)
+    comps = json.load(open(vt.BASE_ICS + '.json'))['components']
+    tr = vt.track_centres(f, comps, vt.run_theta(k, i))
+    np.savez(os.path.join(d, 'centres.npz'), **tr)
+    os.remove(f)
+    print(os.path.join(d, 'centres.npz'), flush=True)
+
+
+def grid_file(d):
+    """d/evol_grid.nemo: the tuning runs' snapshot grid (every 1/8 time unit from t=-3, 25 snapshots) cut out of
+    a dense d/evol.nemo (three s2s passes). The caller removes it."""
+    import numpy as np, v21_tune as vt, v21_ics as vi, r0_noise as rn
     grid = vt.T_START + np.arange(25) * vt.SNAP_STEP
     f = os.path.join(d, 'evol_grid.nemo')
     if os.path.exists(f):
@@ -72,11 +84,7 @@ def centres(k=9, i=2, d=None):
     times = rn.snapshot_times(f)
     if len(times) != len(grid) or np.max(np.abs(times - grid)) > 1e-6:
         raise RuntimeError('grid snapshots: %s' % times)
-    comps = json.load(open(vt.BASE_ICS + '.json'))['components']
-    tr = vt.track_centres(f, comps, vt.run_theta(k, i))
-    np.savez(os.path.join(d, 'centres.npz'), **tr)
-    os.remove(f)
-    print(os.path.join(d, 'centres.npz'), flush=True)
+    return f
 
 
 LOCAL = '/home/ana/projects/glossary/output/v21_sim/adopted/'
