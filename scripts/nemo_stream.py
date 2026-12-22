@@ -106,13 +106,15 @@ def times(f, idx=None):
 
 def snapshot(f, k, idx=None, rows=None):
     """Time, phase space (N, 6) and masses of the k-th snapshot; rows (slice or index array) selects particles.
-    Returns float arrays copied out of the file (rows=None reads the whole snapshot)."""
+    Returns float64 arrays copied out of the file (as agama.readSnapshot, so results match the s2s route exactly;
+    rows=None reads the whole snapshot)."""
     e = (idx or index(f))[k]
     sel = slice(None) if rows is None else rows
     if 'PhaseSpace' in e['fields']:
         ps = field(f, e, 'PhaseSpace')
-        xv = np.asarray(ps[sel]).reshape(-1, 6)
+        xv = np.asarray(ps[sel], dtype=float).reshape(-1, 6)
     else:
-        xv = np.hstack((np.asarray(field(f, e, 'Position')[sel]), np.asarray(field(f, e, 'Velocity')[sel])))
-    m = np.asarray(field(f, e, 'Mass')[sel]) if 'Mass' in e['fields'] else None
+        xv = np.hstack((np.asarray(field(f, e, 'Position')[sel], dtype=float),
+                        np.asarray(field(f, e, 'Velocity')[sel], dtype=float)))
+    m = np.asarray(field(f, e, 'Mass')[sel], dtype=float) if 'Mass' in e['fields'] else None
     return e['time'], xv, m
