@@ -44,7 +44,9 @@ def build_sample(tag, scale=1, seeds=(1, 1, 42), sgr_lam=SGR_RSCALE, prograde=Tr
     if os.path.exists(os.path.join(d, 'sample.json')):
         raise RuntimeError('%s already holds a sample; move it away first' % d)
     t0 = time.time()
-    mw = vi.make_mw(scale=scale, seed=seeds[0], tag='mw_triax_%s' % tag, write=False)
+    # MW orbit libraries and weights are kept in d as soon as computed (make_mw checkpoint), so after a failure a
+    # rerun reuses them (same model) instead of recomputing ~40 min (2x)
+    mw = vi.make_mw(scale=scale, seed=seeds[0], tag='mw_triax_%s' % tag, write=False, checkpoint=d)
     stars, halo = mw['stars'], mw['halo']
     if prograde:
         stars[0][:, 3:6] *= -1

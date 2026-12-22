@@ -96,25 +96,67 @@ def _rotate(snap, alpha_q):
     xv[:, 0], xv[:, 1], xv[:, 3], xv[:, 4] = x, y, vx, vy
 
 
-def _sample_library(n, traj, weights, pot, ic, inttime, timer):
-    """agama.sampleOrbitLibrary with V21's re-integration of under-sampled orbits."""
+def _sample_library(n, traj, weights, pot, ic, inttime, timer, diag=None, maxretry=5):
+    """
+    agama.sampleOrbitLibrary with V21's re-integration of under-sampled orbits. The first retry is V21's (each short
+    orbit re-integrated with the number of points it needs + 1). If orbits are still short, every retry records them
+    (index, points needed, points their trajectory has) in diag (an .npz path) and re-integrates them with 10% + 2
+    more points than needed, up to maxretry times.
+    """
     status, result = agama.sampleOrbitLibrary(n, traj, weights)
-    if not status:
+    if status:
+        return result
+    indices, trajsizes = result
+    print('    reintegrating %i orbits; max # of sampling points is %i' % (len(indices), max(trajsizes)))
+    traj[indices] = agama.orbit(potential=pot, ic=ic[indices], time=inttime[indices], trajsize=trajsizes + 1)
+    status, result = agama.sampleOrbitLibrary(n, traj[:, 1], weights)
+    record = {}
+    for k in range(1, maxretry + 1):
+        if status:
+            return result
         indices, trajsizes = result
-        print('    reintegrating %i orbits; max # of sampling points is %i' % (len(indices), max(trajsizes)))
-        traj[indices] = agama.orbit(potential=pot, ic=ic[indices], time=inttime[indices],
-                                    trajsize=trajsizes + 1)
+        have = np.array([len(traj[i, 1]) for i in indices])
+        record.update({'retry%d_index' % k: indices, 'retry%d_needed' % k: trajsizes, 'retry%d_have' % k: have})
+        if diag:
+            np.savez(diag, **record)
+        print('    retry %d: %i orbits still short (needed %i..%i points, have %i..%i); reintegrating with margin'
+              % (k, len(indices), min(trajsizes), max(trajsizes), min(have), max(have)), flush=True)
+        size = (np.asarray(trajsizes) * 1.1).astype(int) + 2
+        traj[indices] = agama.orbit(potential=pot, ic=ic[indices], time=inttime[indices], trajsize=size)
         status, result = agama.sampleOrbitLibrary(n, traj[:, 1], weights)
-        if not status:
-            raise RuntimeError('failed to produce the N-body model')
-    return result
+    if status:
+        return result
+    raise RuntimeError('failed to produce the N-body model after %d retries%s' % (maxretry, ', see ' + diag if diag else ''))
 
 
-def make_mw(variant='triax', scale=None, seed=1, tag=None, write=True, **counts):
+def _library(ckpt, name, ic, run):
+    """Orbit library and weights of component name: loaded from ckpt/name_library.npz if it holds the same orbit
+    initial conditions, else run() -> (traj, weights) and saved there. ckpt=None: always run(), save nothing."""
+    f = os.path.join(ckpt, name + '_library.npz') if ckpt else None
+    if f and os.path.exists(f):
+        d = np.load(f, allow_pickle=True)
+        if not np.array_equal(d['ic'], ic):
+            raise RuntimeError('%s was made from different orbit initial conditions' % f)
+        print('    %s orbits and weights loaded from %s' % (name, f), flush=True)
+        return d['traj'], d['weights']
+    traj, weights = run()
+    if f:
+        np.savez(f, ic=ic, traj=traj, weights=weights)
+        print('    %s orbits and weights saved to %s' % (name, f), flush=True)
+    return traj, weights
+
+
+def make_mw(variant='triax', scale=None, seed=1, tag=None, write=True, checkpoint=None, **counts):
     """
     Schwarzschild model of the Milky Way, as in V21 create_mw.py.
     scale multiplies all of V21's orbit and particle numbers (MW_COUNTS); individual counts
     can be overridden by keyword. Returns a dict with timings, counts and output files.
+    checkpoint: directory where each component's orbit library and weights are saved as soon as they are computed
+    (stars_library.npz, halo_library.npz) and reused by a rerun with the same seed and counts (the orbit initial
+    conditions are always regenerated, in seconds, and checked against the saved ones). The rerun has the same model
+    (orbits and weights); the particles drawn along the orbits differ, as they would anyway: agama.sampleOrbitLibrary
+    does not repeat its draw for a fixed seed (tested with Agama 1.0.152). Sampling diagnostics go to
+    <checkpoint>/<comp>_sampling.npz.
     """
     n = dict(MW_COUNTS)
     if scale is not None:
@@ -178,36 +220,47 @@ def make_mw(variant='triax', scale=None, seed=1, tag=None, write=True, **counts)
     vc = lambda r: (-potTotalA.force(r, 0, 0)[0] * r)**0.5
     print('    Vcirc at 8kpc=%g, 20kpc=%g, 50kpc=%g, 100kpc=%g' % (vc(8), vc(20), vc(50), vc(100)))
 
-    T.start('stellar orbits (%d)' % len(icStars))
-    dataStarsDen, trajStars = agama.orbit(potential=potTotalT, ic=icStars, time=intTimeStars,
-                                          trajsize=101, targets=targetStarsDen)
-    T.stop()
-    T.start('stellar weights (solveOpt)')
-    weightStars = agama.solveOpt(matrix=(np.ones((len(icStars), 1)).T, dataStarsDen.T),
-        rhs=([denStars.totalMass()], consStarsDen),
-        rpenl=([np.inf], np.ones(len(consStarsDen)) * np.inf), xpenq=np.ones(len(icStars)) * 0.1)
-    T.stop()
+    def stars_library():
+        T.start('stellar orbits (%d)' % len(icStars))
+        dataStarsDen, trajStars = agama.orbit(potential=potTotalT, ic=icStars, time=intTimeStars,
+                                              trajsize=101, targets=targetStarsDen)
+        T.stop()
+        T.start('stellar weights (solveOpt)')
+        weightStars = agama.solveOpt(matrix=(np.ones((len(icStars), 1)).T, dataStarsDen.T),
+            rhs=([denStars.totalMass()], consStarsDen),
+            rpenl=([np.inf], np.ones(len(consStarsDen)) * np.inf), xpenq=np.ones(len(icStars)) * 0.1)
+        T.stop()
+        return trajStars, weightStars
+
+    diag = lambda c: os.path.join(checkpoint, c + '_sampling.npz') if checkpoint else None
+    trajStars, weightStars = _library(checkpoint, 'stars', icStars, stars_library)
     T.start('stellar N-body sampling (%d)' % n['nbody_stars'])
-    stars = _sample_library(n['nbody_stars'], trajStars, weightStars, potTotalT, icStars, intTimeStars, T)
+    stars = _sample_library(n['nbody_stars'], trajStars, weightStars, potTotalT, icStars, intTimeStars, T,
+                            diag=diag('stars'))
     _rotate(stars, alpha_q)
     T.stop()
 
-    T.start('halo orbits (%d)' % len(icHalo))
-    dataHaloDen, dataHaloKin, trajHalo = agama.orbit(potential=potTotalT, ic=icHalo, time=intTimeHalo,
-        trajsize=101, targets=(targetHaloDen, targetHaloKin))
-    T.stop()
-    T.start('halo weights (solveOpt)')
-    beta = 0.   # isotropic: sigma_t^2 - 2 sigma_r^2 = 0
-    ngrid = len(targetHaloKin) // 2
-    dataHaloKin = 2 * (1 - beta) * dataHaloKin[:, :ngrid] - dataHaloKin[:, ngrid:]
-    # V21 used len(icStars) for xpenq, which equals len(icHalo) only for their numbers
-    weightHalo = agama.solveOpt(matrix=(np.ones((len(icHalo), 1)).T, dataHaloDen.T, dataHaloKin.T),
-        rhs=([massHalo], consHaloDen, np.zeros(ngrid)),
-        rpenl=([np.inf], np.ones(len(consHaloDen)) * np.inf, np.ones(ngrid) * np.inf),
-        xpenq=np.ones(len(icHalo)) * 0.1)
-    T.stop()
+    def halo_library():
+        T.start('halo orbits (%d)' % len(icHalo))
+        dataHaloDen, dataHaloKin, trajHalo = agama.orbit(potential=potTotalT, ic=icHalo, time=intTimeHalo,
+            trajsize=101, targets=(targetHaloDen, targetHaloKin))
+        T.stop()
+        T.start('halo weights (solveOpt)')
+        beta = 0.   # isotropic: sigma_t^2 - 2 sigma_r^2 = 0
+        ngrid = len(targetHaloKin) // 2
+        dataHaloKin = 2 * (1 - beta) * dataHaloKin[:, :ngrid] - dataHaloKin[:, ngrid:]
+        # V21 used len(icStars) for xpenq, which equals len(icHalo) only for their numbers
+        weightHalo = agama.solveOpt(matrix=(np.ones((len(icHalo), 1)).T, dataHaloDen.T, dataHaloKin.T),
+            rhs=([massHalo], consHaloDen, np.zeros(ngrid)),
+            rpenl=([np.inf], np.ones(len(consHaloDen)) * np.inf, np.ones(ngrid) * np.inf),
+            xpenq=np.ones(len(icHalo)) * 0.1)
+        T.stop()
+        return trajHalo, weightHalo
+
+    trajHalo, weightHalo = _library(checkpoint, 'halo', icHalo, halo_library)
     T.start('halo N-body sampling (%d)' % n['nbody_halo'])
-    halo = _sample_library(n['nbody_halo'], trajHalo, weightHalo, potTotalT, icHalo, intTimeHalo, T)
+    halo = _sample_library(n['nbody_halo'], trajHalo, weightHalo, potTotalT, icHalo, intTimeHalo, T,
+                           diag=diag('halo'))
     _rotate(halo, alpha_q)
     T.stop()
 
