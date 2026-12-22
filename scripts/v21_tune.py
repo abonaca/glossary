@@ -270,7 +270,8 @@ def median_centre(xv, guess, radius=5., niter=20):
     return c, np.median(xv[sel, 3:6], axis=0), int(sel.sum())
 
 
-def track_centres(evol, comps, theta, r_member_lmc=10., r_member_sgr=5., nmw_stars=None, nsgr_stars=None):
+def track_centres(evol, comps, theta, r_member_lmc=10., r_member_sgr=5., nmw_stars=None, nsgr_stars=None,
+                  snapshots=None):
     """
     Centres of the Milky Way (stars), LMC and Sgr in every snapshot of a run. The Milky Way search
     starts at its previous centre; the LMC and Sgr searches start at the current median position of
@@ -278,14 +279,16 @@ def track_centres(evol, comps, theta, r_member_lmc=10., r_member_sgr=5., nmw_sta
     The first snapshot starts from theta. Returns dict of arrays (time, 6) plus Sgr bound-star counts.
     nmw_stars, nsgr_stars: MW and Sgr star particles at the start of their blocks (default V21's 1x counts, as in R2;
     resampled runs give theirs from ics.json).
+    snapshots: iterable of (time, xv, m) to use instead of reading evol with s2s (e.g. nemo_stream for dense runs).
     """
-    times = rn.snapshot_times(evol)
-    out = dict(times=times, mw=[], lmc=[], sgr=[], sgr_n=[])
+    if snapshots is None:
+        snapshots = ((t,) + tuple(rn.read_snapshot(evol, t)) for t in rn.snapshot_times(evol))
+    out = dict(times=[], mw=[], lmc=[], sgr=[], sgr_n=[])
     mw_g, lmc_mem, sgr_mem = np.zeros(3), None, None
     nst = nmw_stars or vi.MW_COUNTS['nbody_stars']
     nsg = nsgr_stars or NSGR_STARS
-    for t in times:
-        xv, m = rn.read_snapshot(evol, t)
+    for t, xv, m in snapshots:
+        out['times'].append(t)
         a = comps['mw'][0]
         c, v = shrinking_centre(xv[a:a + nst], m[a:a + nst], mw_g, r_vel=R_VEL_MW)
         mw_g = c
@@ -303,7 +306,7 @@ def track_centres(evol, comps, theta, r_member_lmc=10., r_member_sgr=5., nmw_sta
         sgr_mem = np.sum((x[:, :3] - c)**2, axis=1) < r_member_sgr**2
         out['sgr'].append(np.hstack((c, v)))
         out['sgr_n'].append(n)
-    for key in ('mw', 'lmc', 'sgr', 'sgr_n'):
+    for key in ('times', 'mw', 'lmc', 'sgr', 'sgr_n'):
         out[key] = np.array(out[key])
     return out
 
