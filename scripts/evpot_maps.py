@@ -6,7 +6,7 @@ Columns: |a| of the reference (tree forces from all particles, (km/s)/Myr) with 
 error |M - R| / |R|; the reference's particle noise |R_even - R_odd| / 2|R|; the model's particle noise
 |M_even - M_odd| / 2|R|; the full-sample model's error relative to the smooth field, sqrt(bias^2 + model noise^2)
 from the cross-half estimator (evpot_bfe.errors), averaged over a Gaussian of SMOOTH pixels (the per-pixel estimator
-is too noisy to read). Rows: the three planes. Marked: MW centre (+), Sun (*), LMC and Sgr centres (o) projected.
+is too noisy to read; values at or below zero are shown at the colour floor). Rows: the three planes. Marked: MW centre (+), Sun (*), LMC and Sgr centres (o) projected.
 
     import evpot_maps as em
     em.fetch('v21')                         # rsync slice files from obshpc
@@ -19,7 +19,7 @@ import evpot_truth as et
 
 ROOT = '/home/ana/projects/glossary'
 ACC_UNIT = 1.0227e-3                 # (km/s)^2/kpc -> (km/s)/Myr
-SMOOTH = 2.                          # pixels
+SMOOTH = 6.                          # pixels (Gaussian sigma)
 SUN = np.array([-8.1, 0., 0.])       # V21's Galactocentric frame
 
 
@@ -83,7 +83,8 @@ def plot(config, k, L, fname=None, vmin=1e-4, vmax=1e-1):
                           s['ain'][1][::st, ::st] / np.hypot(*s['ain'])[::st, ::st], color='w', alpha=0.4,
                           scale=40, width=0.003)
             else:
-                im = ax.imshow(s[key], origin='lower', extent=ext, norm=LogNorm(vmin, vmax), cmap='magma')
+                im = ax.imshow(np.clip(s[key], vmin, None), origin='lower', extent=ext, norm=LogNorm(vmin, vmax),
+                               cmap='magma')
             fig.colorbar(im, ax=ax, shrink=0.8, label=clab)
             ax.plot(0, 0, 'c+', ms=8)
             if s['plane'] in ('xy', 'xz'):
