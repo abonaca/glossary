@@ -1,0 +1,156 @@
+"""
+Time-evolving basis-function-expansion (BFE) potentials of run A (see evpot_truth.py for the ground truth).
+
+A configuration (CONFIGS) lists components; each expands a set of particles about a moving centre (MW, LMC or Sgr,
+from evpot_truth's dense centres) with an Agama Multipole or CylSpline. For every chosen snapshot k the particles
+are taken into the centre's frame (positions minus the centre) and expanded -> OUT/bfe/<config>/<sample>/<comp>/
+kKKK.ini. assemble() writes one INI with an Evolving potential per component (Timestamps = the snapshots used,
+linear interpolation in time) displaced by the component's centre track (Agama 'center' modifier: Hermite spline
+through positions and velocities). Everything is in the simulation's inertial frame.
+
+sample: 'all' particles, or 'even' / 'odd' halves (masses doubled): the two halves' difference measures the
+particle noise of the expansion itself.
+
+    import evpot_bfe as eb
+    eb.build('v21', k)                          # obshpc array job over snapshots (obs/evpot_bfe.sbatch)
+    pot = eb.potential('v21', ks)               # Agama potential using the expansions of snapshots ks
+    eb.evaluate('v21', ks, kev)                 # errors at the test points of snapshots kev vs reference forces
+"""
+import json
+import os
+import numpy as np
+import agama
+import nemo_stream as ns
+import evpot_truth as et
+
+OUT = os.path.join(et.OUT, 'bfe')
+LOCAL = os.path.join(et.LOCAL, 'bfe')
+
+# Baseline 'v21': as V21's evolving potentials / the literature (l, m <= 4), plus a live disc and Sgr.
+# MW grids as r0_noise (HALO_EXP, DISK_EXP), radial ranges widened to hold all particles of each component.
+CONFIGS = {
+    'v21': dict(
+        mw_halo=dict(particles=('mw_halo',), centre='mw', type='Multipole', lmax=4, gridSizeR=25, rmin=0.1,
+                     rmax=1000.),
+        mw_stars=dict(particles=('mw_stars',), centre='mw', type='CylSpline', mmax=4, gridSizeR=20, gridSizez=20,
+                      Rmin=0.2, Rmax=60., zmin=0.05, zmax=20.),
+        lmc=dict(particles=('lmc',), centre='lmc', type='Multipole', lmax=4, gridSizeR=25, rmin=0.1, rmax=1000.),
+        sgr=dict(particles=('sgr_stars', 'sgr_halo'), centre='sgr', type='Multipole', lmax=4, gridSizeR=25,
+                 rmin=0.02, rmax=1000.)),
+}
+SAMPLES = dict(all=(slice(None), 1.), even=(slice(0, None, 2), 2.), odd=(slice(1, None, 2), 2.))
+
+
+def _dir(config, sample, comp):
+    return os.path.join(OUT, config, sample, comp)
+
+
+def build(config, k, samples=('all', 'even', 'odd')):
+    """Expansions of every component of config at snapshot k, for each sample."""
+    ranges, _ = et.comps()
+    cen = np.load(os.path.join(et.OUT, 'centres_dense.npz'))
+    idx = ns.index(et.EVOL)
+    t, xv, m = ns.snapshot(et.EVOL, k, idx)
+    if abs(t - cen['times'][k]) > 1e-6:
+        raise RuntimeError('snapshot %d time %g vs centres %g' % (k, t, cen['times'][k]))
+    for comp, spec in CONFIGS[config].items():
+        sel = np.concatenate([np.arange(*ranges[p]) for p in spec['particles']])
+        x = xv[sel, :3] - cen[spec['centre']][k, :3]
+        mm = m[sel]
+        pars = {key: v for key, v in spec.items() if key not in ('particles', 'centre')}
+        for s in samples:
+            sl, fac = SAMPLES[s]
+            d = _dir(config, s, comp)
+            os.makedirs(d, exist_ok=True)
+            agama.Potential(particles=(x[sl], mm[sl] * fac), symmetry='n', **pars).export(
+                os.path.join(d, 'k%03d.ini' % k))
+    print('%s snapshot %d (t = %.5f) done' % (config, k, t), flush=True)
+
+
+def _roots():
+    """(bfe directory, ground-truth directory): obshpc paths if present, else the local copies."""
+    return (OUT, et.OUT) if os.path.isdir(et.OUT) else (LOCAL, et.LOCAL)
+
+
+def assemble(config, ks, sample='all', interp=True):
+    """INI file of the evolving potential of config from the expansions of snapshots ks, each component an Evolving
+    potential (linear interpolation in time, or nearest snapshot) displaced along its centre track. Returns its path."""
+    bfe, truth = _roots()
+    cen = np.load(os.path.join(truth, 'centres_dense.npz'))
+    ks, t = np.sort(np.asarray(ks)), cen['times']
+    f = os.path.join(bfe, config, '%s_%s_k%d-%d_n%d%s.ini' % (config, sample, ks[0], ks[-1], len(ks),
+                                                               '' if interp else '_nearest'))
+    lines = []
+    for comp, spec in CONFIGS[config].items():
+        ctab = os.path.join(bfe, config, 'centre_%s.txt' % spec['centre'])
+        if not os.path.exists(ctab):
+            np.savetxt(ctab, np.column_stack((t, cen[spec['centre']])), fmt='%.10g')
+        lines += ['[Potential %s]' % comp, 'type=Evolving', 'interpLinear=%s' % ('true' if interp else 'false'),
+                  'center=%s' % ctab, 'Timestamps']
+        lines += ['%.10f %s' % (t[k], os.path.join(bfe, config, sample, comp, 'k%03d.ini' % k)) for k in ks]
+        lines.append('')
+    open(f, 'w').write('\n'.join(lines))
+    return f
+
+
+def potential(config, ks, sample='all', interp=True):
+    return agama.Potential(assemble(config, ks, sample, interp))
+
+
+def evaluate(config, ks, kev, interp=True, samples=('all', 'even', 'odd')):
+    """Accelerations of the evolving models (expansions at snapshots ks, from each particle sample) and of the
+    reference (all, even, odd) at the test points of snapshots kev. Returns dict of (len(kev), npoints, 3) arrays
+    model_<sample>, ref_<sample>, plus group and k."""
+    _, truth = _roots()
+    pots = {s: potential(config, ks, s, interp) for s in samples}
+    out = {key: [] for key in ['model_' + s for s in samples] + ['ref_all', 'ref_even', 'ref_odd']}
+    for k in kev:
+        r = np.load(os.path.join(truth, 'forces', 'snap%03d.npz' % k))
+        for s in samples:
+            out['model_' + s].append(pots[s].force(r['pos'], t=float(r['time'])))
+        for s in ('all', 'even', 'odd'):
+            out['ref_' + s].append(r['acc_' + s])
+        group = r['group']
+    out = {key: np.array(v) for key, v in out.items()}
+    out.update(group=group, k=np.asarray(kev))
+    return out
+
+
+def errors(res):
+    """Per test point, relative to |a_ref|, as squared quantities averaged later:
+    raw    |M_all - R_all|^2                         (model vs the particle forces it was built from)
+    rnoise |R_even - R_odd|^2 / 4                    (particle noise of the full-sample reference)
+    mnoise |M_even - M_odd|^2 / 4                    (particle noise of the full-sample model)
+    bias   (|M_e - R_o|^2 + |M_o - R_e|^2) / 2 - |R_e - R_o|^2 / 2 - |M_e - M_o|^2 / 2
+           (independent halves: the model's systematic error relative to the smooth field)
+    The full-sample model's error relative to the smooth field is sqrt(bias + mnoise)."""
+    n2 = np.sum(res['ref_all']**2, axis=-1)
+    sq = lambda a, b: np.sum((res[a] - res[b])**2, axis=-1) / n2
+    rr, mm = sq('ref_even', 'ref_odd'), sq('model_even', 'model_odd')
+    return dict(raw=sq('model_all', 'ref_all'), rnoise=rr / 4, mnoise=mm / 4,
+                bias=(sq('model_even', 'ref_odd') + sq('model_odd', 'ref_even')) / 2 - rr / 2 - mm / 2)
+
+
+def summary(res, bins=(1, 2, 5, 10, 20, 50, 100, 300)):
+    """rms of errors() (in %) per test group and radial bin of the MW points."""
+    tp = et.test_points()
+    e = errors(res)
+    g = res['group']
+    r_mw = np.linalg.norm(tp['mw'][1], axis=1)
+    rows = []
+    for name in ('mw', 'disc', 'lmc', 'sgr'):
+        s = np.where(g == name)[0]
+        if name == 'mw':
+            rows += [('mw %g-%g kpc' % (a, b), s[(r_mw >= a) & (r_mw < b)]) for a, b in zip(bins[:-1], bins[1:])]
+        else:
+            rows.append((name, s))
+    print('%-15s %9s %9s %9s %9s %11s' % ('test points', 'raw', 'ref noise', 'mod noise', 'bias', 'vs smooth'))
+    out = {}
+    for lab, sb in rows:
+        v = {key: np.mean(x[:, sb]) for key, x in e.items()}
+        tot = v['bias'] + v['mnoise']
+        f = lambda x: 100 * np.sign(x) * np.sqrt(abs(x))
+        print('%-15s %8.2f%% %8.2f%% %8.2f%% %8.2f%% %10.2f%%' % (lab, f(v['raw']), f(v['rnoise']), f(v['mnoise']),
+                                                                f(v['bias']), f(tot)))
+        out[lab] = v
+    return out
