@@ -161,3 +161,16 @@ def summary(res, bins=(1, 2, 5, 10, 20, 50, 100, 300)):
                                                                 f(v['bias']), f(tot)))
         out[lab] = v
     return out
+
+
+def slice_eval(config, k, samples=('all', 'even', 'odd')):
+    """Model accelerations (expansions of snapshot k only) on the slice grids of snapshot k -> next to the reference
+    slices as <config>_snapKKK.npz."""
+    _, truth = _roots()
+    r = np.load(os.path.join(truth, 'slices', 'snap%03d.npz' % k))
+    out = {}
+    for s in samples:
+        p = potential(config, [k], s)
+        out['model_' + s] = p.force(r['pos'], t=float(r['time']))
+        out['potmodel_' + s] = p.potential(r['pos'], t=float(r['time']))
+    np.savez(os.path.join(truth, 'slices', '%s_snap%03d.npz' % (config, k)), **out)

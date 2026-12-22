@@ -173,3 +173,44 @@ def forces(k):
     np.savez(os.path.join(OUT, 'forces', 'snap%03d.npz' % k), time=t, pos=pos, group=np.array(groups),
              **{'pot_' + l: r[:, 0] for l, r in res.items()}, **{'acc_' + l: r[:, 1:4] for l, r in res.items()})
     print('snapshot %d (t = %.4f): %d points' % (k, t, len(pos)), flush=True)
+
+
+# slice grids for maps: planes through the MW centre, (name, extent [kpc], pixels per side)
+SLICES = (('xy', 25., 201), ('xz', 25., 201), ('yz', 25., 201), ('xy', 150., 201), ('xz', 150., 201), ('yz', 150., 201))
+SLICE_SNAPS = (0, 256, 512, 640, 768)               # t = -3, -2, -1, -0.5, 0
+
+
+def slice_points():
+    """Grid points of SLICES relative to the MW centre: list of (plane, extent, n, (n*n, 3) offsets)."""
+    out = []
+    for plane, L, n in SLICES:
+        u = np.linspace(-L, L, n)
+        a, b = np.meshgrid(u, u, indexing='xy')
+        x = np.zeros((n * n, 3))
+        i, j = {'xy': (0, 1), 'xz': (0, 2), 'yz': (1, 2)}[plane]
+        x[:, i], x[:, j] = a.ravel(), b.ravel()
+        out.append((plane, L, n, x))
+    return out
+
+
+def slice_forces(k):
+    """Reference potential and acceleration (all, even, odd) on the slice grids of snapshot k -> OUT/slices/snapKKK.npz."""
+    cen = np.load(os.path.join(OUT, 'centres_dense.npz'))
+    idx = ns.index(EVOL)
+    t, xv, m = ns.snapshot(EVOL, k, idx)
+    d = os.path.join(OUT, 'slices', 'tmp%03d' % k)
+    os.makedirs(d, exist_ok=True)
+    pos = np.vstack([x for *_, x in slice_points()]) + cen['mw'][k, :3]
+    sink = os.path.join(d, 'sink.nemo')
+    agama.writeSnapshot(sink, (np.hstack((pos, np.zeros_like(pos))), np.zeros(len(pos))), 'nemo')
+    res = {}
+    for lab, sel, fac in (('all', slice(None), 1.), ('even', slice(0, None, 2), 2.), ('odd', slice(1, None, 2), 2.)):
+        src = os.path.join(d, 'src.nemo')
+        agama.writeSnapshot(src, (xv[sel], m[sel] * fac), 'nemo')
+        res[lab] = _gravity(src, sink, d)
+        os.remove(src)
+    os.remove(sink)
+    os.rmdir(d)
+    np.savez(os.path.join(OUT, 'slices', 'snap%03d.npz' % k), time=t, pos=pos,
+             **{'pot_' + l: r[:, 0] for l, r in res.items()}, **{'acc_' + l: r[:, 1:4] for l, r in res.items()})
+    print('slices of snapshot %d (t = %.4f): %d points' % (k, t, len(pos)), flush=True)
