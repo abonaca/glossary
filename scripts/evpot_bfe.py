@@ -26,17 +26,16 @@ import evpot_truth as et
 OUT = os.path.join(et.OUT, 'bfe')
 LOCAL = os.path.join(et.LOCAL, 'bfe')
 
-# Baseline 'v21': as V21's evolving potentials / the literature (l, m <= 4), plus a live disc and Sgr.
-# MW grids as r0_noise (HALO_EXP, DISK_EXP), radial ranges widened to hold all particles of each component.
+# Baseline 'v21': as V21's evolving potentials / the literature (l, m <= 4), plus a live disc and Sgr. Radial (and
+# R, z) grid extents chosen by Agama from each component's particles at each snapshot: a fixed grid extending far
+# beyond the particles (e.g. Sgr 0.02-1000 kpc when its particles span 0.03-39 kpc) made half-sample expansions
+# unstable (NaN coefficients, or a potential of -1e186 without an error).
 CONFIGS = {
     'v21': dict(
-        mw_halo=dict(particles=('mw_halo',), centre='mw', type='Multipole', lmax=4, gridSizeR=25, rmin=0.1,
-                     rmax=1000.),
-        mw_stars=dict(particles=('mw_stars',), centre='mw', type='CylSpline', mmax=4, gridSizeR=20, gridSizez=20,
-                      Rmin=0.2, Rmax=60., zmin=0.05, zmax=20.),
-        lmc=dict(particles=('lmc',), centre='lmc', type='Multipole', lmax=4, gridSizeR=25, rmin=0.1, rmax=1000.),
-        sgr=dict(particles=('sgr_stars', 'sgr_halo'), centre='sgr', type='Multipole', lmax=4, gridSizeR=25,
-                 rmin=0.02, rmax=1000.)),
+        mw_halo=dict(particles=('mw_halo',), centre='mw', type='Multipole', lmax=4, gridSizeR=25),
+        mw_stars=dict(particles=('mw_stars',), centre='mw', type='CylSpline', mmax=4, gridSizeR=20, gridSizez=20),
+        lmc=dict(particles=('lmc',), centre='lmc', type='Multipole', lmax=4, gridSizeR=25),
+        sgr=dict(particles=('sgr_stars', 'sgr_halo'), centre='sgr', type='Multipole', lmax=4, gridSizeR=25)),
 }
 SAMPLES = dict(all=(slice(None), 1.), even=(slice(0, None, 2), 2.), odd=(slice(1, None, 2), 2.))
 
@@ -58,12 +57,20 @@ def build(config, k, samples=('all', 'even', 'odd')):
         x = xv[sel, :3] - cen[spec['centre']][k, :3]
         mm = m[sel]
         pars = {key: v for key, v in spec.items() if key not in ('particles', 'centre')}
+        r = np.linalg.norm(x, axis=1)
+        probe = np.outer(np.percentile(r, [10, 50, 90]), [1., 0., 0.])
+        phi = {}
         for s in samples:
             sl, fac = SAMPLES[s]
             d = _dir(config, s, comp)
             os.makedirs(d, exist_ok=True)
-            agama.Potential(particles=(x[sl], mm[sl] * fac), symmetry='n', **pars).export(
-                os.path.join(d, 'k%03d.ini' % k))
+            f = os.path.join(d, 'k%03d.ini' % k)
+            agama.Potential(particles=(x[sl], mm[sl] * fac), symmetry='n', **pars).export(f)
+            # sanity: the exported expansion must load and agree with the others near the particles
+            phi[s] = agama.Potential(f).potential(probe)
+            if not np.all(np.isfinite(phi[s])) or np.max(np.abs(phi[s] / phi[samples[0]] - 1)) > 0.05:
+                raise RuntimeError('%s %s %s snapshot %d: potential at the 10/50/90%% radii %s vs %s' %
+                                   (config, comp, s, k, phi[s], phi[samples[0]]))
     print('%s snapshot %d (t = %.5f) done' % (config, k, t), flush=True)
 
 
