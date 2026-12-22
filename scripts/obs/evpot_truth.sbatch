@@ -1,7 +1,7 @@
 #!/bin/bash
 # Ground truth for time-evolving potential models from run A (scripts/evpot_truth.py).
 # Submit:  sbatch ~/projects/glossary/scripts/obs/evpot_truth.sbatch centres
-#          sbatch --array=0-96%16 ~/projects/glossary/scripts/obs/evpot_truth.sbatch forces   (task i: evpot_truth.SNAPS[i])
+#          sbatch --array=0-768%32 ~/projects/glossary/scripts/obs/evpot_truth.sbatch forces   (task i: evpot_truth.SNAPS[i])
 #
 #SBATCH --job-name=evpot-truth
 #SBATCH --partition=obs

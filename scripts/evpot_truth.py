@@ -37,7 +37,7 @@ LOCAL = '/home/ana/projects/glossary/output/v21_sim/evpot/r20run07'
 # model at 300 points: rms 2.2% (max 16%) at theta 0.6, 0.88% at 0.4, 0.26% (max 1.5%) at 0.2. Run A itself ran with
 # theta 0.6, so its particles (and the tracers) felt forces with that extra noise.
 EPS, KERNEL, THETA = 0.1, 1, 0.2
-SNAPS = np.arange(0, 769, 8)                      # force snapshots: every 2^-5 = 30.6 Myr, 97 snapshots
+SNAPS = np.arange(769)                            # force snapshots: all of run A's (every 2^-8 = 3.82 Myr)
 SEED = 20261222
 
 # tracer groups: (name, component, number, selection at t=0 relative to the MW centre or the body)
