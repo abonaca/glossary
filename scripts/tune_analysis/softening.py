@@ -223,3 +223,36 @@ def plot_errors(res=None, d=OUT_LOCAL, fname='softening_force_error.png'):
     axs[0, 0].legend(loc='lower left')
     plt.tight_layout()
     plt.savefig(os.path.join(ROOT, 'plots', fname), dpi=200)
+
+
+# particles in each group's whole component at the fiducial (x1) resolution
+N_X1 = dict(mw_stars_in=1e6, mw_stars_out=1e6, mw_halo=4e6, lmc=1e6, sgr_stars=2e5, sgr_halo=2e5)
+
+
+def plot_eps_opt(res=None, d=OUT_LOCAL, fname='softening_eps_opt_vs_n.png'):
+    """Softening of least rms force error vs the number of particles in the group's component: R2 subsamples
+    (filled circles, with the power-law fit), C (open square, x1 resampled) and B (star, x2)."""
+    import matplotlib.pyplot as plt
+    res = res or errors(d)
+    gr = np.load(os.path.join(d, 'grid.npz'))
+    labels, nrel = list(gr['labels']), gr['nrel']
+    fam = np.array([l.startswith('R2') for l in labels])
+    iC, iB = labels.index('C x1'), labels.index('B x2')
+    fig, ax = plt.subplots(figsize=(9, 5))
+    for k, g in enumerate(GROUPS):
+        c = 'C%d' % k
+        n, e = N_X1[g] * nrel, res[g]['eps_opt']
+        ax.loglog(n[fam], e[fam], 'o', color=c, label='%s (%+.2f)' % (g.replace('_', ' '), res[g]['slope']))
+        nn = np.geomspace(n[fam].min(), n[iB], 10)
+        ax.loglog(nn, res[g]['eps_opt_x2_fit'] * (nn / (2 * N_X1[g]))**res[g]['slope'], '-', color=c, lw=1)
+        ax.loglog(n[iC], e[iC], 's', mfc='none', color=c)
+        ax.loglog(n[iB], e[iB], '*', ms=12, color=c)
+    ax.axhline(0.1, color='0.6', ls=':')
+    ax.plot([], [], 'ko', label='R2 x1/4, x1/2, x1 (line: fit)')
+    ax.plot([], [], 'ks', mfc='none', label='C x1')
+    ax.plot([], [], 'k*', ms=12, label='B x2')
+    ax.set_xlabel('number of particles in the component')
+    ax.set_ylabel('softening of least force error [kpc]')
+    ax.legend(fontsize='small', loc='center left', bbox_to_anchor=(1.02, 0.5))
+    plt.tight_layout()
+    plt.savefig(os.path.join(ROOT, 'plots', fname), dpi=200)
