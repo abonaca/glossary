@@ -174,3 +174,40 @@ def slice_eval(config, k, samples=('all', 'even', 'odd')):
         out['model_' + s] = p.force(r['pos'], t=float(r['time']))
         out['potmodel_' + s] = p.potential(r['pos'], t=float(r['time']))
     np.savez(os.path.join(truth, 'slices', '%s_snap%03d.npz' % (config, k)), **out)
+
+
+def slice_variants(config, k, variants, samples=('all', 'even', 'odd')):
+    """Test variants of config at snapshot k on the slice grids, without writing expansions: variants is a dict
+    name -> {comp: spec} replacing those components' specs (other components are read from config's expansions of
+    snapshot k). Each variant -> slices/<config>-<name>_snapKKK.npz, same keys as slice_eval, plus per-component
+    accelerations comp_<comp>_<sample> of the replaced components."""
+    import time
+    ranges, _ = et.comps()
+    _, truth = _roots()
+    cen = np.load(os.path.join(truth, 'centres_dense.npz'))
+    r = np.load(os.path.join(truth, 'slices', 'snap%03d.npz' % k))
+    t, xv, m = ns.snapshot(et.EVOL, k, ns.index(et.EVOL))
+    bfe, _ = _roots()
+    base = {}
+    for comp, spec in CONFIGS[config].items():
+        rel = r['pos'] - cen[spec['centre']][k, :3]
+        for s in samples:
+            f = os.path.join(bfe, config, s, comp, 'k%03d.ini' % k)
+            base[comp, s] = agama.Potential(f).force(rel)
+    for name, over in variants.items():
+        t0 = time.time()
+        acc = {s: sum(base[c, s] for c in CONFIGS[config] if c not in over) for s in samples}
+        extra = {}
+        for comp, spec in over.items():
+            sel = np.concatenate([np.arange(*ranges[p]) for p in spec['particles']])
+            x = xv[sel, :3] - cen[spec['centre']][k, :3]
+            rel = r['pos'] - cen[spec['centre']][k, :3]
+            pars = {key: v for key, v in spec.items() if key not in ('particles', 'centre')}
+            for s in samples:
+                sl, fac = SAMPLES[s]
+                a = agama.Potential(particles=(x[sl], m[sel][sl] * fac), symmetry='n', **pars).force(rel)
+                acc[s] = acc[s] + a
+                extra['comp_%s_%s' % (comp, s)] = a
+        np.savez(os.path.join(truth, 'slices', '%s-%s_snap%03d.npz' % (config, name, k)),
+                 **{'model_' + s: acc[s] for s in samples}, **extra)
+        print('%s-%s snapshot %d: %.0f s' % (config, name, k, time.time() - t0), flush=True)
