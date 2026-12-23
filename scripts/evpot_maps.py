@@ -4,9 +4,11 @@ xy, xz, yz through the MW centre, +-25 and +-150 kpc), at the snapshots evpot_tr
 
 Columns: |a| of the reference (tree forces from all particles, (km/s)/Myr) with in-plane arrows; the model's raw
 error |M - R| / |R|; the reference's particle noise |R_even - R_odd| / 2|R|; the model's particle noise
-|M_even - M_odd| / 2|R|; the full-sample model's error relative to the smooth field, sqrt(bias^2 + model noise^2)
-from the cross-half estimator (evpot_bfe.errors), averaged over a Gaussian of SMOOTH pixels (the per-pixel estimator
-is too noisy to read; values at or below zero are shown at the colour floor). Rows: the three planes. Marked: MW centre (+), Sun (*), LMC and Sgr centres (o) projected.
+|M_even - M_odd| / 2|R|; the cross-half excess e2 = (|M_e - R_o|^2 + |M_o - R_e|^2)/2 - |R_e - R_o|^2/2
+- |M_e - M_o|^2/4, per pixel, unsmoothed, shown as sign(e2) sqrt|e2| (evpot_bfe.errors: bias + model noise). Over
+many independent particle realisations its mean would be bias^2 + model noise^2 of the full-sample model; in one
+realisation each pixel is a single noisy draw that scatters about that value (either sign) by roughly the reference
+noise, so only regions consistently positive mark model error. Rows: the three planes. Marked: MW centre (+), Sun (*), LMC and Sgr centres (o) projected.
 
     import evpot_maps as em
     em.fetch('v21')                         # rsync slice files from obshpc
@@ -19,7 +21,6 @@ import evpot_truth as et
 
 ROOT = '/home/ana/projects/glossary'
 ACC_UNIT = 1.0227e-3                 # (km/s)^2/kpc -> (km/s)/Myr
-SMOOTH = 6.                          # pixels (Gaussian sigma)
 SUN = np.array([-8.1, 0., 0.])       # V21's Galactocentric frame
 
 
@@ -39,7 +40,6 @@ def _load(config, k):
 
 def maps(config, k):
     """Per slice: dict of 2-d maps (n, n) keyed as in the module docstring."""
-    from scipy.ndimage import gaussian_filter
     r, m = _load(config, k)
     out, i0 = [], 0
     for plane, L, n, x in et.slice_points():
@@ -56,19 +56,19 @@ def maps(config, k):
         out.append(dict(plane=plane, L=L, n=n, axes=(i, j), amag=sh(np.sqrt(n2)) * ACC_UNIT,
                         ain=(sh(R[:, i]), sh(R[:, j])), raw=sh(np.sqrt(sq(M, R))), rnoise=sh(np.sqrt(rr) / 2),
                         mnoise=sh(np.sqrt(mm) / 2),
-                        smooth=np.sqrt(np.clip(gaussian_filter(sh(e2), SMOOTH), 0, None))))
+                        cross=sh(np.sign(e2) * np.sqrt(np.abs(e2)))))
     return out
 
 
 def plot(config, k, L, fname=None, vmin=1e-4, vmax=1e-1):
     import matplotlib.pyplot as plt
-    from matplotlib.colors import LogNorm
+    from matplotlib.colors import LogNorm, SymLogNorm
     cen = np.load(os.path.join(et.LOCAL, 'centres_dense.npz'))
     t = cen['times'][k]
     rel = {b: cen[b][k, :3] - cen['mw'][k, :3] for b in ('lmc', 'sgr')}
     sl = [s for s in maps(config, k) if s['L'] == L]
     cols = (('amag', '|a| [(km/s)/Myr]'), ('raw', 'raw error |M-R|/|R|'), ('rnoise', 'reference noise'),
-            ('mnoise', 'model noise'), ('smooth', 'model vs smooth field'))
+            ('mnoise', 'model noise'), ('cross', 'cross-half excess'))
     # square panels, each with a colorbar of the panel's height drawn in an inset axis; spacing set explicitly
     fig, axs = plt.subplots(len(sl), len(cols), figsize=(4.3 * len(cols), 3.5 * len(sl)))
     fig.subplots_adjust(left=0.05, right=0.95, bottom=0.08, top=0.98, wspace=0.62, hspace=0.3)
@@ -84,6 +84,9 @@ def plot(config, k, L, fname=None, vmin=1e-4, vmax=1e-1):
                 ax.quiver(u, u, s['ain'][0][::st, ::st] / np.hypot(*s['ain'])[::st, ::st],
                           s['ain'][1][::st, ::st] / np.hypot(*s['ain'])[::st, ::st], color='w', alpha=0.4,
                           scale=40, width=0.003)
+            elif key == 'cross':
+                im = ax.imshow(s[key], origin='lower', extent=ext, cmap='RdBu_r',
+                               norm=SymLogNorm(linthresh=1e-3, vmin=-vmax, vmax=vmax))
             else:
                 im = ax.imshow(np.clip(s[key], vmin, None), origin='lower', extent=ext, norm=LogNorm(vmin, vmax),
                                cmap='magma')
