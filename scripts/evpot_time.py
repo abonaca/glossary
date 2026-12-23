@@ -84,7 +84,8 @@ def interp_test(config, ks, steps=(2, 4, 8, 16, 32), sample='all'):
 def plot_coefs(config='v21', comp='mw_halo', radii=None, lms=((1, -1), (1, 0), (1, 1), (2, 2), (3, 1)), zoom=(704, 768),
                fname=None):
     """Spherical-harmonic moments vs time (job evpot_jobs/time_<config>.py): per radius a row; left the whole run,
-    right a zoom on snapshots zoom (points: every snapshot); full sample and half-sample difference / 2 (its noise)."""
+    right a zoom on snapshots zoom (points: every snapshot); full sample and half-sample difference / 2 (its noise).
+    Normalised by the time-mean |Phi_00| at that radius; the monopole is shown as its change from the mean."""
     import matplotlib.pyplot as plt
     D = os.path.join(et.LOCAL, 'time')
     c = {s: np.load(os.path.join(D, 'shcoefs_%s_%s_%s.npz' % (config, comp, s))) for s in ('all', 'even', 'odd')}
@@ -99,6 +100,8 @@ def plot_coefs(config='v21', comp='mw_halo', radii=None, lms=((1, -1), (1, 0), (
         phi0 = abs(c['all']['coefs'][:, j, 0]).mean()
         for (l, m), i in idx.items():
             y = c['all']['coefs'][:, j, i] / phi0
+            if l == 0:                                        # monopole: change relative to its mean
+                y = y - y.mean()
             nse = abs(c['even']['coefs'][:, j, i] - c['odd']['coefs'][:, j, i]) / 2 / phi0
             line, = row[0].plot(t, y, lw=0.8, label='l=%d, m=%d' % (l, m))
             sl = slice(*zoom)

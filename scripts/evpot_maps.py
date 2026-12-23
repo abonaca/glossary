@@ -107,3 +107,54 @@ def plot(config, k, L, fname=None, vmin=1e-4, vmax=1e-1):
     plt.savefig(fname, dpi=200)
     plt.close(fig)
     return fname
+
+
+SHELLS = ((0.5, 2.), (2., 5.), (5., 10.), (10., 25.), (25., 50.), (50., 100.), (100., 150.))
+
+
+def shell_metrics(config, k, shells=SHELLS):
+    """Per spherical shell about the MW centre (pixels of all three planes; the +-25 kpc maps inside 25 kpc, the
+    +-150 kpc maps outside): rms raw error, rms reference noise, rms model noise, and the mean cross-half excess
+    (signed sqrt of the mean e2: its expectation is bias^2 + model noise^2 of the full-sample model; the mean over
+    correlated pixels is unbiased, its scatter unmeasured). All relative to |a_ref|. Returns dict key -> array."""
+    out = {key: [] for key in ('raw', 'rnoise', 'mnoise', 'cross')}
+    sl = maps(config, k)
+    for a, b in shells:
+        L = 25. if b <= 25. else 150.
+        vals = {key: [] for key in out}
+        for s in sl:
+            if s['L'] != L:
+                continue
+            u = np.linspace(-L, L, s['n'])
+            A, B = np.meshgrid(u, u)
+            m = (np.hypot(A, B) > a) & (np.hypot(A, B) < b)
+            for key in out:
+                v = s[key][m]
+                vals[key].append(np.sign(v) * v**2 if key == 'cross' else v**2)
+        for key in out:
+            mu = np.mean(np.concatenate(vals[key]))
+            out[key].append(np.sign(mu) * np.sqrt(abs(mu)))
+    return {key: np.array(v) for key, v in out.items()}
+
+
+def plot_orders(k=768, orders=(2, 4, 6, 8, 12), base='v21', fname=None):
+    """Shell metrics vs expansion order (variants <base>-o<n> from evpot_jobs/order_t0.py)."""
+    import matplotlib.pyplot as plt
+    res = {n: shell_metrics('%s-o%d' % (base, n), k) for n in orders}
+    fig, axs = plt.subplots(1, 3, figsize=(13, 4), constrained_layout=True)
+    mid = [np.sqrt(a * b) for a, b in SHELLS]
+    for ax, key, lab in zip(axs, ('raw', 'mnoise', 'cross'),
+                            ('raw error |M-R|/|R| (rms)', 'model noise (rms)', 'cross-half excess (mean, signed)')):
+        for n in orders:
+            ax.plot(mid, 100 * res[n][key], 'o-', label='l, m $\\leq$ %d' % n)
+        if key == 'raw':
+            ax.plot(mid, 100 * res[orders[0]]['rnoise'], 'k--', label='reference noise')
+        ax.set_xscale('log')
+        ax.set_yscale('symlog' if key == 'cross' else 'log', **({'linthresh': 0.03} if key == 'cross' else {}))
+        ax.set_xlabel('r [kpc]')
+        ax.set_ylabel(lab + ' [%]')
+    axs[0].legend(fontsize=8)
+    fname = fname or os.path.join(ROOT, 'plots', 'evpot_%s_orders_k%03d.png' % (base, k))
+    plt.savefig(fname, dpi=200)
+    plt.close(fig)
+    return fname, res
