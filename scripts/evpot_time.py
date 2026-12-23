@@ -46,11 +46,12 @@ def sh_coefs(config, comp, ks, radii, lmax=LMAX, sample='all'):
     theta, phi = np.meshgrid(np.arccos(x), np.linspace(0, 2 * np.pi, nphi, endpoint=False), indexing='ij')
     wq = (w[:, None] * np.ones(nphi) * 2 * np.pi / nphi).ravel()
     Y = _real_ylm(lmax, theta.ravel(), phi.ravel())                            # (nlm, nq)
-    n = np.column_stack((np.sin(theta) * np.cos(phi), np.sin(theta) * np.sin(phi), np.cos(theta))).reshape(-1, 3)
+    n = np.stack((np.sin(theta) * np.cos(phi), np.sin(theta) * np.sin(phi), np.cos(theta)), axis=-1).reshape(-1, 3)
     pts = (np.asarray(radii)[:, None, None] * n[None]).reshape(-1, 3)
     out = np.empty((len(ks), len(radii), Y.shape[0]))
     for i, k in enumerate(ks):
-        p = agama.Potential(os.path.join(bfe, config, sample, comp, 'k%03d.ini' % k))
+        p = k if isinstance(k, agama.Potential) else \
+            agama.Potential(os.path.join(bfe, config, sample, comp, 'k%03d.ini' % k))
         phi_q = p.potential(pts).reshape(len(radii), -1)
         out[i] = phi_q @ (Y * wq).T
     return out
@@ -78,3 +79,38 @@ def interp_test(config, ks, steps=(2, 4, 8, 16, 32), sample='all'):
         res[s] = dict(k=held, rel=np.array(rel), group=group)
         print('step %d (%.1f Myr): %d held-out snapshots' % (s, s * 3.82, len(held)), flush=True)
     return res
+
+
+def plot_coefs(config='v21', comp='mw_halo', radii=None, lms=((1, -1), (1, 0), (1, 1), (2, 2), (3, 1)), zoom=(704, 768),
+               fname=None):
+    """Spherical-harmonic moments vs time (job evpot_jobs/time_<config>.py): per radius a row; left the whole run,
+    right a zoom on snapshots zoom (points: every snapshot); full sample and half-sample difference / 2 (its noise)."""
+    import matplotlib.pyplot as plt
+    D = os.path.join(et.LOCAL, 'time')
+    c = {s: np.load(os.path.join(D, 'shcoefs_%s_%s_%s.npz' % (config, comp, s))) for s in ('all', 'even', 'odd')}
+    t = np.load(os.path.join(et.LOCAL, 'centres_dense.npz'))['times'] * 977.8
+    rr = list(c['all']['radii'])
+    radii = radii or rr
+    idx = {lm: lm[0]**2 + lm[0] + lm[1] for lm in lms}
+    fig, axs = plt.subplots(len(radii), 2, figsize=(13, 2.6 * len(radii)), constrained_layout=True, squeeze=False,
+                            gridspec_kw=dict(width_ratios=(2, 1)))
+    for row, r in zip(axs, radii):
+        j = rr.index(r)
+        phi0 = abs(c['all']['coefs'][:, j, 0]).mean()
+        for (l, m), i in idx.items():
+            y = c['all']['coefs'][:, j, i] / phi0
+            nse = abs(c['even']['coefs'][:, j, i] - c['odd']['coefs'][:, j, i]) / 2 / phi0
+            line, = row[0].plot(t, y, lw=0.8, label='l=%d, m=%d' % (l, m))
+            sl = slice(*zoom)
+            row[1].plot(t[sl], y[sl], '.-', lw=0.8, ms=3, color=line.get_color())
+            row[1].fill_between(t[sl], y[sl] - nse[sl], y[sl] + nse[sl], color=line.get_color(), alpha=0.2, lw=0)
+        for ax in row:
+            ax.set_ylabel('$\\Phi_{lm}/|\\Phi_{00}|$, r = %g kpc' % r)
+        row[0].axvspan(t[zoom[0]], t[zoom[1] - 1], color='0.9')
+    axs[0, 0].legend(fontsize=8, ncol=len(lms))
+    axs[-1, 0].set_xlabel('t [Myr]')
+    axs[-1, 1].set_xlabel('t [Myr]')
+    fname = fname or os.path.join('/home/ana/projects/glossary/plots', 'evpot_%s_shcoefs_%s.png' % (config, comp))
+    plt.savefig(fname, dpi=200)
+    plt.close(fig)
+    return fname
