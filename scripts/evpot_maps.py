@@ -32,15 +32,20 @@ def fetch(config, snaps=et.SLICE_SNAPS):
     subprocess.run(['rsync', '-a', 'obs:%s/centres_dense.npz' % et.OUT, et.LOCAL + '/'], check=True)
 
 
-def _load(config, k):
-    r = np.load(os.path.join(et.LOCAL, 'slices', 'snap%03d.npz' % k))
-    m = np.load(os.path.join(et.LOCAL, 'slices', '%s_snap%03d.npz' % (config, k)))
+def _local(run=None):
+    """Local ground-truth directory of run (evpot_truth.RUNS key; None: the EVPOT_RUN one)."""
+    return et.LOCAL if run is None else os.path.join(os.path.dirname(et.LOCAL), et.RUNS[run][0])
+
+
+def _load(config, k, run=None):
+    r = np.load(os.path.join(_local(run), 'slices', 'snap%03d.npz' % k))
+    m = np.load(os.path.join(_local(run), 'slices', '%s_snap%03d.npz' % (config, k)))
     return r, m
 
 
-def maps(config, k):
+def maps(config, k, run=None):
     """Per slice: dict of 2-d maps (n, n) keyed as in the module docstring."""
-    r, m = _load(config, k)
+    r, m = _load(config, k, run)
     out, i0 = [], 0
     for plane, L, n, x in et.slice_points():
         sl = slice(i0, i0 + n * n)
@@ -112,13 +117,13 @@ def plot(config, k, L, fname=None, vmin=1e-4, vmax=1e-1):
 SHELLS = ((0.5, 2.), (2., 5.), (5., 10.), (10., 25.), (25., 50.), (50., 100.), (100., 150.))
 
 
-def shell_metrics(config, k, shells=SHELLS):
+def shell_metrics(config, k, shells=SHELLS, run=None):
     """Per spherical shell about the MW centre (pixels of all three planes; the +-25 kpc maps inside 25 kpc, the
     +-150 kpc maps outside): rms raw error, rms reference noise, rms model noise, and the mean cross-half excess
     (signed sqrt of the mean e2: its expectation is bias^2 + model noise^2 of the full-sample model; the mean over
     correlated pixels is unbiased, its scatter unmeasured). All relative to |a_ref|. Returns dict key -> array."""
     out = {key: [] for key in ('raw', 'rnoise', 'mnoise', 'cross')}
-    sl = maps(config, k)
+    sl = maps(config, k, run)
     for a, b in shells:
         L = 25. if b <= 25. else 150.
         vals = {key: [] for key in out}
@@ -155,6 +160,38 @@ def plot_orders(k=768, orders=(2, 4, 6, 8, 12), base='v21', fname=None):
         ax.set_ylabel(lab + ' [%]')
     axs[0].legend(fontsize=8)
     fname = fname or os.path.join(ROOT, 'plots', '%s_%s_orders_k%03d.png' % (et.PLOT_PREFIX, base, k))
+    plt.savefig(fname, dpi=200)
+    plt.close(fig)
+    return fname, res
+
+
+def plot_runs(snaps=dict(A=768, B=24), configs=('v21', 'v21-o4', 'v21-o8', 'v21-o12'), fname=None):
+    """Shell metrics of the same configurations in different runs at the same time (default t = 0: A's snapshot 768,
+    B's 24): A has run 7's particle number, B twice as many (an independent realisation). Particle noise alone would
+    fall by sqrt(2) from A to B (dotted: A / sqrt(2))."""
+    import matplotlib.pyplot as plt
+    res = {(run, c): shell_metrics(c, k, run=run) for run, k in snaps.items() for c in configs}
+    fig, axs = plt.subplots(1, 3, figsize=(13, 4), constrained_layout=True)
+    mid = [np.sqrt(a * b) for a, b in SHELLS]
+    ls = dict(zip(snaps, ('-', '--', ':')))
+    for ax, key, lab in zip(axs, ('raw', 'mnoise', 'cross'),
+                            ('raw error |M-R|/|R| (rms)', 'model noise (rms)', 'cross-half excess (mean, signed)')):
+        for i, c in enumerate(configs):
+            for run in snaps:
+                ax.plot(mid, 100 * res[run, c][key], ls[run], marker='o', ms=3, color='C%d' % i,
+                        label='%s, %s' % (run, c))
+            if key == 'mnoise':
+                ax.plot(mid, 100 * res[list(snaps)[0], c][key] / np.sqrt(2), ':', color='C%d' % i, lw=1)
+        if key == 'raw':
+            for run in snaps:
+                ax.plot(mid, 100 * res[run, configs[0]]['rnoise'], ls[run], color='k', lw=1,
+                        label='%s reference noise' % run)
+        ax.set_xscale('log')
+        ax.set_yscale('symlog' if key == 'cross' else 'log', **({'linthresh': 0.03} if key == 'cross' else {}))
+        ax.set_xlabel('r [kpc]')
+        ax.set_ylabel(lab + ' [%]')
+    axs[0].legend(fontsize=7, ncol=2)
+    fname = fname or os.path.join(ROOT, 'plots', 'evpot_runs_%s_shells.png' % '_'.join('%s%d' % kv for kv in snaps.items()))
     plt.savefig(fname, dpi=200)
     plt.close(fig)
     return fname, res
