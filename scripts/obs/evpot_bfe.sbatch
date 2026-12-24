@@ -1,5 +1,6 @@
 #!/bin/bash
-# Time-evolving BFE potentials of run A (scripts/evpot_bfe.py): expansions of configuration CONFIG at snapshots.
+# Time-evolving BFE potentials of run A (or EVPOT_RUN=B in the environment; scripts/evpot_bfe.py): expansions of
+# configuration CONFIG at snapshots.
 # Submit:  sbatch --array=0-768%32 ~/projects/glossary/scripts/obs/evpot_bfe.sbatch CONFIG          (task i: snapshot i)
 #          sbatch ~/projects/glossary/scripts/obs/evpot_bfe.sbatch CONFIG "K1 K2 ..."            (listed snapshots)
 #
@@ -15,7 +16,7 @@
 set -euo pipefail
 CONFIG=${1:?configuration name}
 KS=${2:-${SLURM_ARRAY_TASK_ID:?array job or snapshot list}}
-echo "[$(date +%H:%M:%S)] node $(hostname), config $CONFIG, snapshots $KS"
+echo "[$(date +%H:%M:%S)] node $(hostname), run ${EVPOT_RUN:-A}, config $CONFIG, snapshots $KS"
 cd "$HOME/projects/glossary/scripts"
 OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK /usr/bin/time -v "$HOME/projects/python/nbody-env/bin/python" -u -c "
 import evpot_bfe as eb

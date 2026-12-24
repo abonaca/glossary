@@ -18,6 +18,10 @@ Units: kpc, km/s, mass 232500 Msun, G = 1, time unit 0.9778 Gyr.
     import evpot_truth as et
     et.centres()                # obshpc job, obs/evpot_truth.sbatch centres
     et.forces(k) for k in SNAPS # obshpc array job, obs/evpot_truth.sbatch forces
+
+Run: environment variable EVPOT_RUN (RUNS; default 'A'). 'B' is run B (2x particles, centre-of-mass placement,
+snapshots every 1/8 = 122 Myr only, so no dense centres or tracers: its centres.npz is used as centres_dense.npz).
+Its snapshots 8, 16, 20, 24 are at the times of A's 256, 512, 640, 768.
 """
 import json
 import os
@@ -28,16 +32,22 @@ import v21_ics as vi
 import v21_tune as vt
 
 V = '/carnegie/nobackup/users/abonaca/v21_sim'
-RUN = os.path.join(V, 'adopted', 'r20run07')
+# run -> (directory under adopted/, number of snapshots, snapshots of the slice maps: t = -3, -2, -1, -0.5, 0)
+RUNS = dict(A=('r20run07', 769, (0, 256, 512, 640, 768)),
+            B=('r20run07_x2_s3_com', 25, (0, 8, 16, 20, 24)))
+RUNID = os.environ.get('EVPOT_RUN', 'A')
+_name, NSNAP, SLICE_SNAPS = RUNS[RUNID]
+RUN = os.path.join(V, 'adopted', _name)
 EVOL = os.path.join(RUN, 'evol.nemo')
-OUT = os.path.join(V, 'evpot', 'r20run07')
-LOCAL = '/home/ana/projects/glossary/output/v21_sim/evpot/r20run07'
+OUT = os.path.join(V, 'evpot', _name)
+LOCAL = '/home/ana/projects/glossary/output/v21_sim/evpot/' + _name
+PLOT_PREFIX = 'evpot' if RUNID == 'A' else 'evpot_' + RUNID       # plot file names: run A's unchanged
 # getgravity: run A's softening and kernel; opening angle 0.2, not gyrfalcON's default 0.6, because the reference
 # should be the particles' own potential: tree vs direct-sum acceleration errors measured on a 2e5-particle Plummer
 # model at 300 points: rms 2.2% (max 16%) at theta 0.6, 0.88% at 0.4, 0.26% (max 1.5%) at 0.2. Run A itself ran with
 # theta 0.6, so its particles (and the tracers) felt forces with that extra noise.
 EPS, KERNEL, THETA = 0.1, 1, 0.2
-SNAPS = np.arange(769)                            # force snapshots: all of run A's (every 2^-8 = 3.82 Myr)
+SNAPS = np.arange(NSNAP)                          # force snapshots: all of the run's (A: every 2^-8 = 3.82 Myr)
 SEED = 20261222
 
 # tracer groups: (name, component, number, selection at t=0 relative to the MW centre or the body)
@@ -52,9 +62,15 @@ POINTS = (('mw', 'mw', 30000, (1., 300.)), ('disc', 'mw', 5000, (2., 20.)),
 
 
 def comps():
-    """Component ranges and star counts of run A (R2's particle order)."""
-    c = json.load(open(vt.BASE_ICS + '.json'))['components']
-    nst, nsg = vi.MW_COUNTS['nbody_stars'], vt.NSGR_STARS
+    """Component ranges of the run (R2's particle order), star counts from the run's ics.json if it has one (resampled
+    runs), else run A's."""
+    f = os.path.join(RUN, 'ics.json')
+    if os.path.exists(f):
+        info = json.load(open(f))
+        c, nst, nsg = info['components'], info['nmw_stars'], info['nsgr_stars']
+    else:
+        c = json.load(open(vt.BASE_ICS + '.json'))['components']
+        nst, nsg = vi.MW_COUNTS['nbody_stars'], vt.NSGR_STARS
     return dict(mw_stars=(c['mw'][0], c['mw'][0] + nst), mw_halo=(c['mw'][0] + nst, c['mw'][1]),
                 lmc=tuple(c['lmc']), sgr_stars=(c['sgr'][0], c['sgr'][0] + nsg), sgr_halo=(c['sgr'][0] + nsg,
                 c['sgr'][1])), c
@@ -89,7 +105,15 @@ def select_tracers():
 
 
 def centres():
-    """Centres at all snapshots and the tracers' trajectories, in one pass over evol.nemo."""
+    """Centres at all snapshots and the tracers' trajectories, in one pass over evol.nemo. Runs with only the 1/8
+    snapshots (not A): their centres.npz already covers every snapshot; copied, no tracers."""
+    if RUNID != 'A':
+        os.makedirs(OUT, exist_ok=True)
+        g = dict(np.load(os.path.join(RUN, 'centres.npz')))
+        if len(g['times']) != NSNAP:
+            raise RuntimeError('%s: centres.npz has %d snapshots, run %d' % (RUN, len(g['times']), NSNAP))
+        np.savez(os.path.join(OUT, 'centres_dense.npz'), **g)
+        return
     f = os.path.join(OUT, 'tracer_index.npz')
     if not os.path.exists(f):
         select_tracers()
@@ -153,7 +177,7 @@ def forces(k):
     if abs(t - cen['times'][k]) > 1e-6:
         raise RuntimeError('snapshot %d time %g vs centres %g' % (k, t, cen['times'][k]))
     d = os.path.join(OUT, 'forces', 'tmp%03d' % k)
-    os.makedirs(d, exist_ok=True)
+    os.makedirs(d, exist_ok=True)               # also creates OUT/forces
     tp = test_points()
     groups, pos = [], []
     for g, (c, x) in tp.items():
@@ -177,7 +201,6 @@ def forces(k):
 
 # slice grids for maps: planes through the MW centre, (name, extent [kpc], pixels per side)
 SLICES = (('xy', 25., 201), ('xz', 25., 201), ('yz', 25., 201), ('xy', 150., 201), ('xz', 150., 201), ('yz', 150., 201))
-SLICE_SNAPS = (0, 256, 512, 640, 768)               # t = -3, -2, -1, -0.5, 0
 
 
 def slice_points():

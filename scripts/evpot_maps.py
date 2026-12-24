@@ -103,7 +103,7 @@ def plot(config, k, L, fname=None, vmin=1e-4, vmax=1e-1):
             if key == 'amag':
                 ax.set_ylabel('%s [kpc]' % lab[j])
     axs[0, 0].text(0.03, 0.95, 't = %.2f Gyr' % (t * 0.9778), transform=axs[0, 0].transAxes, color='w', va='top')
-    fname = fname or os.path.join(ROOT, 'plots', 'evpot_%s_maps_k%03d_%gkpc.png' % (config, k, L))
+    fname = fname or os.path.join(ROOT, 'plots', '%s_%s_maps_k%03d_%gkpc.png' % (et.PLOT_PREFIX, config, k, L))
     plt.savefig(fname, dpi=200)
     plt.close(fig)
     return fname
@@ -154,7 +154,7 @@ def plot_orders(k=768, orders=(2, 4, 6, 8, 12), base='v21', fname=None):
         ax.set_xlabel('r [kpc]')
         ax.set_ylabel(lab + ' [%]')
     axs[0].legend(fontsize=8)
-    fname = fname or os.path.join(ROOT, 'plots', 'evpot_%s_orders_k%03d.png' % (base, k))
+    fname = fname or os.path.join(ROOT, 'plots', '%s_%s_orders_k%03d.png' % (et.PLOT_PREFIX, base, k))
     plt.savefig(fname, dpi=200)
     plt.close(fig)
     return fname, res
